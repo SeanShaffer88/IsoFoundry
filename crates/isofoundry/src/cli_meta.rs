@@ -140,6 +140,16 @@ pub(crate) fn run_check_update(tail: &[String], g: &Global, o: &mut Out) -> i32 
     if let Some(x) = tail.first() {
         return o.fail(Exit::Usage, &format!("unexpected argument: {x}"));
     }
+    if g.dry_run {
+        if g.json {
+            o.ok_text(
+                &json!({ "ok": true, "command": "check-update", "dry_run": true, "network_access": false }).to_string(),
+            );
+        } else {
+            o.ok_text("Would check for an IsoFoundry release online. No request was made.");
+        }
+        return 0;
+    }
     match fetch_latest_tag() {
         Ok(tag) => {
             let newer = is_newer(&tag, if_core::APP_VERSION);
@@ -194,10 +204,23 @@ pub fn verb_definitions(exe_dir: &std::path::Path) -> Vec<Verb> {
     out
 }
 
-pub(crate) fn run_explorer_verbs(tail: &[String], _g: &Global, o: &mut Out) -> i32 {
-    let sub = tail.first().map(String::as_str).unwrap_or("status");
+pub(crate) fn run_explorer_verbs(tail: &[String], g: &Global, o: &mut Out) -> i32 {
+    let sub = match tail {
+        [] => "status",
+        [action] if matches!(action.as_str(), "status" | "install" | "uninstall") => action.as_str(),
+        _ => return o.fail(Exit::Usage, "expected one Explorer action: status, install or uninstall"),
+    };
     #[cfg(windows)]
     {
+        if sub == "status" && g.json {
+            return match crate::win::verbs::status() {
+                Ok((installed, total)) => {
+                    o.ok_text(&json!({ "ok": true, "installed": installed, "total": total }).to_string());
+                    0
+                }
+                Err(err) => o.fail(Exit::Generic, &err),
+            };
+        }
         match crate::win::verbs::run(sub) {
             Ok(msg) => {
                 o.ok_text(&msg);
@@ -208,7 +231,7 @@ pub(crate) fn run_explorer_verbs(tail: &[String], _g: &Global, o: &mut Out) -> i
     }
     #[cfg(not(windows))]
     {
-        let _ = sub;
+        let _ = (sub, g);
         o.fail(Exit::Generic, "Explorer verbs need Windows")
     }
 }

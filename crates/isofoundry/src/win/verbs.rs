@@ -66,10 +66,20 @@ unsafe fn delete_tree(key_path: &str) {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, path.as_ptr()) };
 }
 
-pub(crate) fn run(sub: &str) -> Result<String, String> {
+pub(crate) fn status() -> Result<(usize, usize), String> {
+    let verbs = definitions()?;
+    let installed = verbs.iter().filter(|v| unsafe { key_exists(&verb_key(&v.ext, &v.name)) }).count();
+    Ok((installed, verbs.len()))
+}
+
+fn definitions() -> Result<Vec<crate::cli_meta::Verb>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find our own path: {e}"))?;
-    let dir = exe.parent().ok_or("cannot find our own folder")?.to_path_buf();
-    let verbs = crate::cli_meta::verb_definitions(&dir);
+    let dir = exe.parent().ok_or("cannot find our own folder")?;
+    Ok(crate::cli_meta::verb_definitions(dir))
+}
+
+pub(crate) fn run(sub: &str) -> Result<String, String> {
+    let verbs = definitions()?;
     match sub {
         "install" => {
             for v in &verbs {

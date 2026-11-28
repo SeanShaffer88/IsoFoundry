@@ -96,6 +96,8 @@ isofoundry burn-files D:\Photos --drive E: --yes      Burn a folder to the disc 
 isofoundry clean --dry-run                        Show what would be removed; change nothing
 ```
 
+Mount, unmount, and Explorer menu previews do not change drives or settings. `explorer-verbs status --json` counts the current user's saved menu entries without changing them. `check-update --dry-run` makes no network request. Backup and restore reject `--dry-run` because they do not yet have a safe preview.
+
 Global options: `--json` (machine-readable output), `--verbose` / `--debug`, `--dry-run`, `--yes`. Exit codes are documented in `isofoundry --help` (0 ok, 1 error, 2 usage, 3 cancelled, 10 no drive/media, 13 verify mismatch, 20 elevation denied, 40 not implemented yet, and more).
 
 ## Screenshots
