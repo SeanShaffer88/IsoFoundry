@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Preview mounting, unmounting, and Explorer menu changes without applying them. Backup and restore now reject preview requests rather than starting work.
+
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]

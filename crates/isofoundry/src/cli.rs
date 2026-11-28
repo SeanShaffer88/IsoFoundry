@@ -226,6 +226,28 @@ impl Out<'_> {
     }
 }
 
+/// A plan or explicit refusal for commands that previously ignored --dry-run.
+/// This function does not attach, detach, change the registry, or start a backup.
+fn preview_local_change(cmd: &str, tail: &[String]) -> Result<Option<&'static str>, (Exit, &'static str)> {
+    let plan = match (cmd, tail) {
+        ("mount" | "unmount", [image]) if std::path::Path::new(image).is_file() => {
+            Some(if cmd == "mount" { "would attach the image read only" } else { "would detach the image" })
+        }
+        ("mount" | "unmount", [_]) => return Err((Exit::Io, "image file not found")),
+        ("mount" | "unmount", _) => return Err((Exit::Usage, "provide exactly one image path")),
+        ("explorer-verbs", [action]) if action == "install" => Some("would add Explorer menu items for this user"),
+        ("explorer-verbs", [action]) if action == "uninstall" => Some("would remove Explorer menu items for this user"),
+        ("explorer-verbs", []) => None,
+        ("explorer-verbs", [action]) if action == "status" => None,
+        ("explorer-verbs", _) => return Err((Exit::Usage, "expected one Explorer action")),
+        ("backup" | "backup-restore", _) => {
+            return Err((Exit::Usage, "a safe preview is not available for this backup command; nothing was changed"))
+        }
+        _ => None,
+    };
+    Ok(plan)
+}
+
 /// Runs a command line (without the program name). Returns the exit code.
 pub fn run(
     args: &[String],
@@ -243,9 +265,27 @@ pub fn run(
     let cmd = rest.first().map(String::as_str).unwrap_or("help");
     let tail = &rest[1.min(rest.len())..];
     log.info(format!("cli: {cmd}"));
+    if g.dry_run {
+        let plan = match preview_local_change(cmd, tail) {
+            Ok(plan) => plan,
+            Err((exit, message)) => return o.fail(exit, message),
+        };
+        if let Some(plan) = plan {
+            if g.json {
+                o.ok_text(&json!({ "ok": true, "command": cmd, "dry_run": true, "plan": plan }).to_string());
+            } else {
+                o.ok_text(plan);
+            }
+            return 0;
+        }
+    }
     match cmd {
         "help" | "--help" | "-h" | "/?" => {
-            o.ok_text(&usage());
+            if g.json {
+                o.ok_text(&json!({ "usage": usage() }).to_string());
+            } else {
+                o.ok_text(&usage());
+            }
             0
         }
         "version" | "--version" | "-V" => {
@@ -283,10 +323,16 @@ pub fn run(
                 [x, ..] => return o.fail(Exit::Usage, &format!("unexpected argument: {x}")),
             };
             if g.dry_run {
-                o.ok_text(&format!(
-                    "would start the helper{}",
-                    if elevated { " with administrator rights" } else { "" }
-                ));
+                if g.json {
+                    o.ok_text(
+                        &json!({ "ok": true, "command": cmd, "dry_run": true, "elevated": elevated }).to_string(),
+                    );
+                } else {
+                    o.ok_text(&format!(
+                        "would start the helper{}",
+                        if elevated { " with administrator rights" } else { "" }
+                    ));
+                }
                 return 0;
             }
             match platform.helper_check(elevated) {
@@ -492,6 +538,32 @@ mod tests {
 
     fn dirs() -> DataDirs {
         DataDirs { root: tmp("unused").join("IsoFoundry"), portable: false }
+    }
+
+    #[test]
+    fn guarded_previews_never_apply() {
+        let dirs = dirs();
+        for cmd in ["backup", "backup-restore"] {
+            let (code, out, _) = call(&[cmd, "--dry-run", "--yes", "--json"], &dirs);
+            assert_eq!(code, 2);
+            assert!(out.contains("nothing was changed"));
+        }
+        for action in ["install", "uninstall"] {
+            assert!(preview_local_change("explorer-verbs", &[action.into()]).unwrap().is_some());
+        }
+        assert!(preview_local_change("explorer-verbs", &["install".into(), "extra".into()]).is_err());
+        let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        for cmd in ["mount", "unmount"] {
+            let (code, out, _) = call(&[cmd, image.to_str().unwrap(), "--dry-run", "--json"], &dirs);
+            assert_eq!(code, 0);
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["command"], cmd);
+            assert_eq!(v["dry_run"], true);
+        }
+        let (code, out, _) = call(&["helper-check", "--elevated", "--dry-run", "--json"], &dirs);
+        assert_eq!(code, 0); // The fake elevated helper would have returned 20.
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["elevated"], true);
+        assert!(!dirs.root.exists());
     }
 
     #[test]
